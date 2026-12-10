@@ -304,13 +304,63 @@ function EditorApp() {
       
       const recurringAnnouncements = await recurringAnnouncementsService.getAnnouncementsForNewBulletin(currentProfileSlug);
 
-      // Templates made from real bulletins already contain this week's
-      // recurring announcements - don't add a second copy of the same title.
-      const existingTitles = new Set(
-        bulletin.announcements.map(a => (a.title || '').trim().toLowerCase())
+      // Build a map of recurring announcements by ID and title
+      const recurringById = new Map(
+        recurringAnnouncements.map(a => [a.id, a])
       );
+      const recurringByTitle = new Map(
+        recurringAnnouncements.map(a => [(a.title || '').trim().toLowerCase(), a])
+      );
+
+      // Update any existing announcements that are linked to recurring announcements
+      // This ensures edited recurring announcements replace stale template versions
+      const updatedAnnouncements = bulletin.announcements.map(existing => {
+        // If this announcement is linked to a recurring announcement, update it
+        if (existing.recurringAnnouncementId && recurringById.has(existing.recurringAnnouncementId)) {
+          const fresh = recurringById.get(existing.recurringAnnouncementId)!;
+          const isStandalone = fresh.audience === 'standalone';
+          return {
+            ...existing,
+            title: fresh.title,
+            content: fresh.content,
+            audience: isStandalone ? existing.audience : fresh.audience, // Keep the unique standalone_<id> form
+            customAudienceLabel: isStandalone ? (fresh.custom_audience_label || '') : undefined,
+            images: fresh.images
+          };
+        }
+        
+        // If this announcement has the same title as a recurring one but isn't linked,
+        // it's likely a stale copy from a template - replace it with the fresh version
+        const titleKey = (existing.title || '').trim().toLowerCase();
+        if (titleKey && recurringByTitle.has(titleKey) && !existing.recurringAnnouncementId) {
+          const fresh = recurringByTitle.get(titleKey)!;
+          const isStandalone = fresh.audience === 'standalone';
+          return {
+            ...existing,
+            content: fresh.content,
+            audience: isStandalone ? existing.audience : fresh.audience,
+            customAudienceLabel: isStandalone ? (fresh.custom_audience_label || '') : existing.customAudienceLabel,
+            images: fresh.images,
+            recurringAnnouncementId: fresh.id // Link it now so future edits update correctly
+          };
+        }
+        
+        return existing;
+      });
+
+      // Find recurring announcements that aren't yet in the bulletin
+      // Check both by ID (for linked announcements) and title (for unlinked ones)
+      const existingRecurringIds = new Set(
+        updatedAnnouncements
+          .map(a => a.recurringAnnouncementId)
+          .filter(Boolean)
+      );
+      const existingTitles = new Set(
+        updatedAnnouncements.map(a => (a.title || '').trim().toLowerCase())
+      );
+
       const freshAnnouncements = recurringAnnouncements.filter(
-        a => !existingTitles.has((a.title || '').trim().toLowerCase())
+        a => !existingRecurringIds.has(a.id) && !existingTitles.has((a.title || '').trim().toLowerCase())
       );
 
       if (freshAnnouncements.length > 0) {
@@ -320,26 +370,31 @@ function EditorApp() {
           // standalone_<id> form plus the custom label, otherwise the
           // renderers print a raw "Standalone" section header.
           const isStandalone = announcement.audience === 'standalone';
-          const id = Date.now().toString() + Math.random();
+          const bulletinId = Date.now().toString() + Math.random();
           return {
-            id,
+            id: bulletinId,
             title: announcement.title,
             content: announcement.content,
-            category: announcement.category || 'general',
-            audience: isStandalone ? `standalone_${id}` : announcement.audience,
+            category: 'general' as const,
+            audience: isStandalone ? `standalone_${bulletinId}` : announcement.audience,
             customAudienceLabel: isStandalone ? (announcement.custom_audience_label || '') : undefined,
             // Preserve image data from recurring announcement
-            images: announcement.images
+            images: announcement.images,
+            // Link to the recurring announcement so edits can be saved back
+            recurringAnnouncementId: announcement.id
           };
         });
         
         return {
           ...bulletin,
-          announcements: [...bulletin.announcements, ...newAnnouncements]
+          announcements: [...updatedAnnouncements, ...newAnnouncements]
         };
       }
       
-      return bulletin;
+      return {
+        ...bulletin,
+        announcements: updatedAnnouncements
+      };
     } catch (error) {
       return bulletin;
     }

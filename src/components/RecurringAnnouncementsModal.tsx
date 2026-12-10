@@ -35,7 +35,7 @@ interface RecurringAnnouncementsModalProps {
   isOpen: boolean;
   onClose: () => void;
   profileSlug: string;
-  onAnnouncementSelected: (announcement: { title: string; content: string; audience: string; custom_audience_label?: string; is_active: boolean; images?: Array<{ imageId: string; hideImageOnPrint?: boolean }> }) => void;
+  onAnnouncementSelected: (announcement: { title: string; content: string; audience: string; custom_audience_label?: string; is_active: boolean; images?: Array<{ imageId: string; hideImageOnPrint?: boolean }>; recurringAnnouncementId?: string }) => void;
 }
 
 export default function RecurringAnnouncementsModal({ isOpen, onClose, profileSlug, onAnnouncementSelected }: RecurringAnnouncementsModalProps) {
@@ -49,6 +49,7 @@ export default function RecurringAnnouncementsModal({ isOpen, onClose, profileSl
     audience: 'ward' as string,
     custom_audience_label: '' as string
   });
+  const formRef = React.useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (isOpen) {
@@ -105,7 +106,7 @@ export default function RecurringAnnouncementsModal({ isOpen, onClose, profileSl
     try {
       if (editingId) {
         // Update existing announcement
-        const { error } = await supabase
+        const { data, error, count } = await supabase
           .from('recurring_announcements')
           .update({
             title: formData.title.trim(),
@@ -115,9 +116,16 @@ export default function RecurringAnnouncementsModal({ isOpen, onClose, profileSl
             updated_at: new Date().toISOString()
           })
           .eq('id', editingId)
-          .eq('profile_slug', profileSlug);
+          .eq('profile_slug', profileSlug)
+          .select();
 
         if (error) throw error;
+        
+        // Check if any rows were actually updated
+        if (!data || data.length === 0) {
+          throw new Error('No rows were updated. The announcement may have been deleted or you may not have permission to edit it.');
+        }
+        
         toast.success(t('success.recurringAnnouncementUpdated'));
       } else {
         // Create new announcement via the service so it gets the next
@@ -140,7 +148,9 @@ export default function RecurringAnnouncementsModal({ isOpen, onClose, profileSl
       setEditingId(null);
       await fetchRecurringAnnouncements();
     } catch (error) {
-      toast.error(t('errors.failedToSaveRecurringAnnouncement'));
+      console.error('Error saving recurring announcement:', error);
+      const errorMessage = error instanceof Error ? error.message : t('errors.failedToSaveRecurringAnnouncement');
+      toast.error(errorMessage);
     }
   };
 
@@ -152,6 +162,11 @@ export default function RecurringAnnouncementsModal({ isOpen, onClose, profileSl
       audience: announcement.audience,
       custom_audience_label: announcement.custom_audience_label || ''
     });
+    
+    // Scroll to the form so the user knows they're in edit mode
+    setTimeout(() => {
+      formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 100);
   };
 
   const handleDelete = async (id: string) => {
@@ -205,7 +220,8 @@ export default function RecurringAnnouncementsModal({ isOpen, onClose, profileSl
       audience: announcement.audience,
       custom_audience_label: announcement.custom_audience_label,
       is_active: announcement.is_active,
-      images: announcement.images
+      images: announcement.images,
+      recurringAnnouncementId: announcement.id // Link to source so edits can be saved back
     });
     toast.success(t('success.announcementAddedToBulletin', { title: announcement.title }));
   };
@@ -251,8 +267,12 @@ export default function RecurringAnnouncementsModal({ isOpen, onClose, profileSl
                 </h3>
 
                 {/* Form Section */}
-                <div className="bg-gray-50 rounded-lg p-4 mb-6">
-                  <h4 className="text-md font-medium text-gray-700 mb-3">{t('recurring.createNewRecurringAnnouncement')}</h4>
+                <div ref={formRef} className="bg-gray-50 rounded-lg p-4 mb-6">
+                  <h4 className="text-md font-medium text-gray-700 mb-3">
+                    {editingId 
+                      ? t('recurring.editRecurringAnnouncement', 'Edit Recurring Announcement')
+                      : t('recurring.createNewRecurringAnnouncement')}
+                  </h4>
                   <form onSubmit={handleSubmit} className="space-y-4">
                     <div>
                       <label className="block text-sm font-medium text-gray-700 mb-1">
