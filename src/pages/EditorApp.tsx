@@ -304,13 +304,37 @@ function EditorApp() {
       
       const recurringAnnouncements = await recurringAnnouncementsService.getAnnouncementsForNewBulletin(currentProfileSlug);
 
-      // Templates made from real bulletins already contain this week's
-      // recurring announcements - don't add a second copy of the same title.
-      const existingTitles = new Set(
-        bulletin.announcements.map(a => (a.title || '').trim().toLowerCase())
-      );
+      // Build a map of existing announcements by their recurring ID (if they have one)
+      const existingByRecurringId = new Map<string, any>();
+      bulletin.announcements.forEach(a => {
+        if (a.recurringAnnouncementId) {
+          existingByRecurringId.set(a.recurringAnnouncementId, a);
+        }
+      });
+
+      // Update existing announcements that came from recurring announcements with the latest content
+      const updatedAnnouncements = bulletin.announcements.map(announcement => {
+        if (announcement.recurringAnnouncementId) {
+          const fresh = recurringAnnouncements.find(r => r.recurringAnnouncementId === announcement.recurringAnnouncementId);
+          if (fresh) {
+            // Update with the latest content from the recurring announcement
+            const isStandalone = fresh.audience === 'standalone';
+            return {
+              ...announcement,
+              title: fresh.title,
+              content: fresh.content,
+              audience: isStandalone ? announcement.audience : fresh.audience, // Keep existing standalone ID
+              customAudienceLabel: isStandalone ? (fresh.custom_audience_label || '') : undefined,
+              images: fresh.images
+            };
+          }
+        }
+        return announcement;
+      });
+
+      // Find recurring announcements that aren't already in the bulletin
       const freshAnnouncements = recurringAnnouncements.filter(
-        a => !existingTitles.has((a.title || '').trim().toLowerCase())
+        a => !existingByRecurringId.has(a.recurringAnnouncementId)
       );
 
       if (freshAnnouncements.length > 0) {
@@ -325,21 +349,26 @@ function EditorApp() {
             id,
             title: announcement.title,
             content: announcement.content,
-            category: announcement.category || 'general',
+            category: 'general' as const,
             audience: isStandalone ? `standalone_${id}` : announcement.audience,
             customAudienceLabel: isStandalone ? (announcement.custom_audience_label || '') : undefined,
             // Preserve image data from recurring announcement
-            images: announcement.images
+            images: announcement.images,
+            // Track which recurring announcement this came from
+            recurringAnnouncementId: announcement.recurringAnnouncementId
           };
         });
         
         return {
           ...bulletin,
-          announcements: [...bulletin.announcements, ...newAnnouncements]
+          announcements: [...updatedAnnouncements, ...newAnnouncements]
         };
       }
       
-      return bulletin;
+      return {
+        ...bulletin,
+        announcements: updatedAnnouncements
+      };
     } catch (error) {
       return bulletin;
     }

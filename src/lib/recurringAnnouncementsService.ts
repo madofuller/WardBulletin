@@ -191,6 +191,8 @@ export const recurringAnnouncementsService = {
   },
 
   // Convert a regular announcement to a recurring one
+  // If the announcement already has a recurringAnnouncementId, update that recurring announcement
+  // Otherwise, check if a recurring announcement with the same title exists and update it, or create new
   async convertToRecurring(announcement: any, profileSlug: string): Promise<RecurringAnnouncement | null> {
     try {
       console.log('Converting announcement to recurring - input:', announcement);
@@ -215,7 +217,7 @@ export const recurringAnnouncementsService = {
       // Check if this is a standalone announcement
       const isStandalone = announcement.audience?.startsWith('standalone_');
 
-      const recurringAnnouncement = {
+      const recurringData = {
         profile_slug: profileSlug,
         title: announcement.title,
         content: announcement.content,
@@ -228,9 +230,80 @@ export const recurringAnnouncementsService = {
         images: images.length > 0 ? images : undefined
       };
 
-      console.log('Creating recurring announcement with data:', recurringAnnouncement);
+      // If this announcement has a recurring ID, update that recurring announcement
+      if (announcement.recurringAnnouncementId) {
+        console.log('Updating existing recurring announcement:', announcement.recurringAnnouncementId);
+        
+        const { data, error } = await supabase
+          .from('recurring_announcements')
+          .update({
+            title: recurringData.title,
+            content: recurringData.content,
+            audience: recurringData.audience,
+            custom_audience_label: recurringData.custom_audience_label,
+            images: recurringData.images,
+            updated_at: new Date().toISOString()
+          })
+          .eq('id', announcement.recurringAnnouncementId)
+          .eq('profile_slug', profileSlug)
+          .select()
+          .single();
 
-      return await this.createRecurringAnnouncement(recurringAnnouncement);
+        if (error) {
+          console.error('Error updating recurring announcement:', error);
+          throw error;
+        }
+        
+        if (!data) {
+          console.warn('Update matched 0 rows - recurring announcement may have been deleted. Creating new one.');
+          return await this.createRecurringAnnouncement(recurringData);
+        }
+
+        console.log('Successfully updated recurring announcement:', data);
+        return data;
+      }
+
+      // If no recurring ID, check if a recurring announcement with this title already exists
+      const { data: existing, error: searchError } = await supabase
+        .from('recurring_announcements')
+        .select('*')
+        .eq('profile_slug', profileSlug)
+        .eq('title', recurringData.title)
+        .eq('is_active', true)
+        .maybeSingle();
+
+      if (searchError) {
+        console.error('Error searching for existing recurring announcement:', searchError);
+      }
+
+      if (existing) {
+        console.log('Found existing recurring announcement with same title, updating:', existing.id);
+        
+        const { data: updated, error: updateError } = await supabase
+          .from('recurring_announcements')
+          .update({
+            content: recurringData.content,
+            audience: recurringData.audience,
+            custom_audience_label: recurringData.custom_audience_label,
+            images: recurringData.images,
+            updated_at: new Date().toISOString()
+          })
+          .eq('id', existing.id)
+          .select()
+          .single();
+
+        if (updateError) {
+          console.error('Error updating existing recurring announcement:', updateError);
+          throw updateError;
+        }
+
+        console.log('Successfully updated existing recurring announcement:', updated);
+        return updated;
+      }
+
+      // No existing recurring announcement found, create new
+      console.log('Creating new recurring announcement with data:', recurringData);
+      return await this.createRecurringAnnouncement(recurringData);
     } catch (error) {
       console.error('Error converting announcement to recurring:', error);
       return null;
@@ -238,13 +311,15 @@ export const recurringAnnouncementsService = {
   },
 
   // Get recurring announcements that should be added to a new bulletin
-  async getAnnouncementsForNewBulletin(profileSlug: string): Promise<Omit<RecurringAnnouncement, 'id' | 'profile_slug' | 'created_at' | 'updated_at'>[]> {
+  // Now includes the recurring announcement ID so we can track the source
+  async getAnnouncementsForNewBulletin(profileSlug: string): Promise<(Omit<RecurringAnnouncement, 'profile_slug' | 'created_at' | 'updated_at'> & { recurringAnnouncementId: string })[]> {
     try {
       const announcements = await this.getRecurringAnnouncements(profileSlug);
       console.log('Retrieved recurring announcements for new bulletin:', announcements);
       
-      // Filter and transform for new bulletin, preserving images
+      // Filter and transform for new bulletin, preserving images and ID
       const result = announcements.map(announcement => ({
+        id: announcement.id, // Keep the ID in the result
         title: announcement.title,
         content: announcement.content,
         audience: announcement.audience,
@@ -253,7 +328,10 @@ export const recurringAnnouncementsService = {
         custom_audience_label: announcement.custom_audience_label,
         is_active: announcement.is_active,
         // Preserve image data in images array format
-        images: announcement.images
+        images: announcement.images,
+        // Add the recurring announcement ID so the bulletin can track its source
+        recurringAnnouncementId: announcement.id,
+        sort_order: announcement.sort_order
       }));
       
       console.log('Transformed recurring announcements for new bulletin:', result);

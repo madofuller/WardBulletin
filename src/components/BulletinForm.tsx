@@ -270,7 +270,9 @@ function BulletinForm({ data, onChange, profileSlug, userId, allImages: external
             // Preserve custom label for standalone announcements
             customAudienceLabel: isStandalone ? (announcement.custom_audience_label || '') : undefined,
             // Preserve image data from recurring announcement
-            images: announcement.images
+            images: announcement.images,
+            // Track which recurring announcement this came from (announcement has an id from RecurringAnnouncementsModal)
+            recurringAnnouncementId: announcement.id
           };
           updateField('announcements', [...data.announcements, newAnnouncement]);
           expandAnnouncement(newAnnouncement.id);

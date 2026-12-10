@@ -19,6 +19,7 @@ export interface Announcement {
   hideImageOnPrint?: boolean; // Hide image when printing (legacy support)
   hideOnPrint?: boolean; // Web-only announcement: shown online, excluded from the printed program
   images?: AnnouncementImage[]; // Multiple images support
+  recurringAnnouncementId?: string; // ID of the recurring announcement this came from (if any)
 }
 
 export interface Meeting {
