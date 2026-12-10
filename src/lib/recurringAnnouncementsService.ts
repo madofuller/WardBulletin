@@ -191,6 +191,8 @@ export const recurringAnnouncementsService = {
   },
 
   // Convert a regular announcement to a recurring one
+  // If the announcement is already linked to a recurring announcement, update it
+  // Otherwise, create a new recurring announcement
   async convertToRecurring(announcement: any, profileSlug: string): Promise<RecurringAnnouncement | null> {
     try {
       console.log('Converting announcement to recurring - input:', announcement);
@@ -215,7 +217,7 @@ export const recurringAnnouncementsService = {
       // Check if this is a standalone announcement
       const isStandalone = announcement.audience?.startsWith('standalone_');
 
-      const recurringAnnouncement = {
+      const recurringData = {
         profile_slug: profileSlug,
         title: announcement.title,
         content: announcement.content,
@@ -228,9 +230,41 @@ export const recurringAnnouncementsService = {
         images: images.length > 0 ? images : undefined
       };
 
-      console.log('Creating recurring announcement with data:', recurringAnnouncement);
+      // If this announcement is already linked to a recurring announcement, update it
+      if (announcement.recurringAnnouncementId) {
+        console.log('Updating existing recurring announcement:', announcement.recurringAnnouncementId);
+        
+        const { data, error } = await supabase
+          .from('recurring_announcements')
+          .update({
+            title: recurringData.title,
+            content: recurringData.content,
+            audience: recurringData.audience,
+            custom_audience_label: recurringData.custom_audience_label,
+            images: recurringData.images,
+            updated_at: new Date().toISOString()
+          })
+          .eq('id', announcement.recurringAnnouncementId)
+          .eq('profile_slug', profileSlug)
+          .select()
+          .single();
 
-      return await this.createRecurringAnnouncement(recurringAnnouncement);
+        if (error) {
+          console.error('Error updating recurring announcement:', error);
+          throw error;
+        }
+        
+        if (!data) {
+          throw new Error('No rows updated - recurring announcement may have been deleted');
+        }
+        
+        console.log('Updated existing recurring announcement:', data);
+        return data;
+      }
+
+      // Otherwise, create a new recurring announcement
+      console.log('Creating new recurring announcement with data:', recurringData);
+      return await this.createRecurringAnnouncement(recurringData);
     } catch (error) {
       console.error('Error converting announcement to recurring:', error);
       return null;
@@ -238,13 +272,15 @@ export const recurringAnnouncementsService = {
   },
 
   // Get recurring announcements that should be added to a new bulletin
-  async getAnnouncementsForNewBulletin(profileSlug: string): Promise<Omit<RecurringAnnouncement, 'id' | 'profile_slug' | 'created_at' | 'updated_at'>[]> {
+  // Now includes the recurring_announcement_id so we can track the link
+  async getAnnouncementsForNewBulletin(profileSlug: string): Promise<Array<Omit<RecurringAnnouncement, 'profile_slug' | 'created_at' | 'updated_at'>>> {
     try {
       const announcements = await this.getRecurringAnnouncements(profileSlug);
       console.log('Retrieved recurring announcements for new bulletin:', announcements);
       
-      // Filter and transform for new bulletin, preserving images
+      // Filter and transform for new bulletin, preserving images AND the recurring ID
       const result = announcements.map(announcement => ({
+        id: announcement.id, // Keep the recurring announcement ID for tracking
         title: announcement.title,
         content: announcement.content,
         audience: announcement.audience,
@@ -252,6 +288,7 @@ export const recurringAnnouncementsService = {
         // the bulletin, otherwise they print a raw "Standalone" header
         custom_audience_label: announcement.custom_audience_label,
         is_active: announcement.is_active,
+        sort_order: announcement.sort_order,
         // Preserve image data in images array format
         images: announcement.images
       }));
